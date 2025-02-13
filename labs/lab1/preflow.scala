@@ -38,7 +38,7 @@ class Edge(var u: ActorRef, var v: ActorRef, var c: Int) {
 	def add(newF:Int) = {
 		f += newF 
 		"add " + newF :: history
-		//println(f"EDGE ${u.path.name} -> ${v.path.name}" + f": \t Flow changed with $newF, is now $f")
+		println(f"EDGE ${u.path.name} -> ${v.path.name}" + f": \t Flow changed with $newF, is now $f")
 	}
 
 	def printHistory(): Unit = {
@@ -76,21 +76,19 @@ class Node(val index: Int) extends Actor {
 	}
 
 	def discharge: Unit = {
-		var     current:Edge = null
+		var current: Edge = null
 
 		if (activeEdges != Nil && e > 0 && !source) {
-
 			current = activeEdges.head
-			activeEdges = activeEdges.tail 
+			activeEdges = activeEdges.tail
 			var m = 0
-			
-			if (debug) {
-				println(f"$id DISCHARGE:\t edge: " + current.u.path.name + "->" + current.v.path.name + f", from v$index")
-				println(f"$id DISCHARGE:\t capacity: " + current.c + f" flow: ${current.f}" + f", excess: $e")
-			}
-			
-			val prevF = current.f
 
+			if (debug) {
+			println(f"$id DISCHARGE:\t edge: ${current.u.path.name} -> ${current.v.path.name}, from v$index")
+			println(f"$id DISCHARGE:\t capacity: ${current.c} flow: ${current.f}, excess: $e")
+			}
+
+			//val prevF = current.f
 			if (self == current.u) {
 				m = min(current.c - current.f, e)
 				current.add(m)
@@ -98,29 +96,29 @@ class Node(val index: Int) extends Actor {
 				m = min(current.c + current.f, e)
 				current.add(-m)
 			}
-			//assert(math.abs(current.f) <= current.c, f"DISCHARGE: $id flow exceeds capacity on edge ${current.u.path.name} -> ${current.v.path.name}, m = $m, e = $e, f = ${current.f}, prevf = $prevF c = ${current.c}")
-
-
-			if (debug) println(f"$id DISCHARGE:\t v" + index + " with e = " + e + ", m = " + m)
 
 			awaitingReply += 1
-
-			if (m!=0) {
+			if (m != 0) {
+				// Increment awaitingReply when sending messages
+				
 				e -= m
 				other(current, self) ! Push(current, m, h)
 			} else {
-				if (debug) println(f"$id DISCHARGE:\t m = 0")
 				self ! Decline(current, 0, -1)
+				println("hello")
+				
 			}
 
 		} else if (!source && e > 0) {
 			self ! Relabel
-		} else if (e==0) {
+		} else if (e == 0) {
+			// When done discharging, notify others and decrement awaitingReply
 			for (e <- edge) {
-				other(e, self) ! Discharge
+			other(e, self) ! Discharge
 			}
 		}
 	}
+
 
 	def receive = {
 
@@ -152,24 +150,28 @@ class Node(val index: Int) extends Actor {
 		control ! Done(e)
 	}
 
-	case Decline(e: Edge, f:Int, hOther: Int) => {
+	case Decline(e: Edge, f: Int, hOther: Int) => {
 		if (debug) println(f"$id DECLINE:\t " + sender.path.name + f" declines $f from " + id + f" with hOther=$hOther and h=$h ")
-		
-		awaitingReply -= 1
-		val prevF = e.f
+
+    	if (awaitingReply > 0) awaitingReply -= 1  // Ensure no underflow
+		else println("Underflow")
+		//val prevF = e.f
 		this.e += f
 		e.add(if(self == e.u) -f else if (self == e.v) f else Int.MaxValue)
 
-		//assert(math.abs(e.f) <= e.c, f"DECLINE: $id flow exceeds capacity on edge ${e.u.path.name} -> ${e.v.path.name}, e = ${this.e}, e.f = ${e.f}, f = $f, prevf = $prevF c = ${e.c}")
-
-		if (!(source || sink || this.e == 0 ) && awaitingReply == 0) discharge
+		if (!(source || sink || this.e == 0) && awaitingReply == 0) discharge
 	}
+
 
 	case Accept(f:Int) => {
 		if (debug) println(f"$id ACCEPT:\t " + sender.path.name + f" accepts $f from $id")
 
-		awaitingReply -= 1
+		if (awaitingReply > 0) awaitingReply -= 1  // Ensure no underflow
+		else println("Underflow")
 
+		if (sink || source) {
+				control ! Done(this.e)
+		}
 		if (!(source || sink || this.e == 0 ) && awaitingReply == 0) {
 			discharge 
 		} 
@@ -190,21 +192,18 @@ class Node(val index: Int) extends Actor {
 		}
 	}
 
-	case Push(e: Edge, f:Int, hSender:Int) => { 
-		// Push to all adjacent and if their h >= own h they will send Decline-message with the flow
-		
+	case Push(e: Edge, f: Int, hSender: Int) => {	
 		if (debug) println(f"$id PUSH:\t " + id + f" gets pushed $f from " + sender.path.name)
 
 		if (hSender > h) {
 			this.e += f
-			//assert(this.e >= 0, f"Excess flow is negative in $id")
 			sender ! Accept(f)
+			
 			if (sink || source) {
 				control ! Done(this.e)
-			} 
-			else {
+			} else {
 				activeEdges = edge
-				if (awaitingReply == 0) discharge
+			if (awaitingReply == 0) discharge
 			}
 		} else {
 			sender ! Decline(e, f, h)
@@ -229,9 +228,10 @@ class Preflow extends Actor
 	var	edge:Array[Edge]	= null	/* edges in the graph.						*/
 	var	node:Array[ActorRef]	= null	/* vertices in the graph.					*/
 	var	ret:ActorRef 		= null	/* Actor to send result to.					*/
-	var eSource = 0 				/* excess of source.						*/
-	var eSink = 0					/* excess of sink.							*/
+	var eSource = 0 				/* excess of source. Our code						*/
+	var eSink = 0					/* excess of sink.	Our code						*/
 
+	// Our code
 	def receive = {
 
 	case node:Array[ActorRef]	=> {
@@ -250,7 +250,8 @@ class Preflow extends Actor
 		ret ! f			/* somebody (hopefully the sink) told us its current excess preflow. */
 	}
 
-	case Maxflow => {
+	// Our code
+	case Maxflow => { 
 		ret = sender
 
 		node(s) ! Source(n) // tell s it is source with h = n
@@ -266,16 +267,19 @@ class Preflow extends Actor
 		}
 		println(f"DONE:\t\t source excess = ${eSource}, sink excess = ${eSink}")
 
-		if (math.abs(eSource) == eSink) {
+ 		if (math.abs(eSource) == eSink) {
+			println("sleeping")
+			Thread.sleep(5000)
+			println("done")
 			node(t) ! Excess // finished
-		}
+		} 
 	}
 
 	}
 }
 
 object main extends App {
-	implicit val t = Timeout(4 seconds);
+	implicit val t = Timeout(10 seconds);
 
 	println("App started")
 
