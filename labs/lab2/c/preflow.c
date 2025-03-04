@@ -329,6 +329,7 @@
 	 return g;
  }
  
+ // ISSUE
  static void enter_excess(graph_t* g, node_t* v)
  {
 	 /* put v at the front of the list of nodes
@@ -346,6 +347,7 @@
 	 }
  }
  
+ // ISSUE
  static node_t* leave_excess(graph_t* g)
  {
 	 node_t*		v;
@@ -363,6 +365,7 @@
 	 return v;
  }
  
+ // ISSUE
  static void push(graph_t* g, node_t* u, node_t* v, edge_t* e)
  {
 	 int		d;	/* remaining capacity of the edge. */
@@ -407,6 +410,7 @@
 	 }
  }
  
+ // ISSUE
  static void relabel(graph_t* g, node_t* u)
  {
 	 u->h += 1;
@@ -424,50 +428,26 @@
 		 return e->u;
  }
 	 
- int preflow(graph_t* g)
- {
-	 node_t*		s;
-	 node_t*		u;
-	 node_t*		v;
-	 edge_t*		e;
-	 list_t*		p;
-	 int		b;
+ #include <pthread.h>
+ #include <stdlib.h>
+ #include <stdio.h>
  
-	 s = g->s;
-	 s->h = g->n;
+ typedef struct {
+	 graph_t* g;
+ } thread_args_t;
  
-	 p = s->edge;
- 
-	 /* start by pushing as much as possible (limited by
-	  * the edge capacity) from the source to its neighbors.
-	  *
-	  */
- 
-	 while (p != NULL) {
-		 e = p->edge;
-		 p = p->next;
- 
-		 s->e += e->c;
-		 push(g, s, other(s, e), e);
-	 }
-	 
-	 /* then loop until only s and/or t have excess preflow. */
+ void* nodework(void* arg) {
+	 graph_t* g = ((thread_args_t*)arg)->g;
+	 node_t* u; 
+	 node_t* v;
+	 edge_t* e;
+	 list_t* p;
+	 int b;
  
 	 while ((u = leave_excess(g)) != NULL) {
- 
-		 /* u is any node with excess preflow. */
- 
-		 pr("selected u = %d with ", id(g, u));
-		 pr("h = %d and e = %d\n", u->h, u->e);
- 
-		 /* if we can push we must push and only if we could
-		  * not push anything, we are allowed to relabel.
-		  *
-		  * we can push to multiple nodes if we wish but
-		  * here we just push once for simplicity.
-		  *
-		  */
- 
+		 #if PRINT  
+		 printf("selected u = %d with h = %d and e = %d\n", id(g, u), u->h, u->e);
+		 #endif
 		 v = NULL;
 		 p = u->edge;
  
@@ -495,8 +475,46 @@
 			 relabel(g, u);
 	 }
  
+	 return NULL;
+ }
+ 
+ int preflow(graph_t* g, int num_threads) {
+	 node_t* s;
+	 edge_t* e;
+	 list_t* p;
+ 
+	 s = g->s;
+	 s->h = g->n;
+	 p = s->edge;
+ 
+	 while (p != NULL) {
+		 e = p->edge;
+		 p = p->next;
+		 s->e += e->c;
+		 push(g, s, other(s, e), e);
+	 }
+ 
+	 // Start threads
+	 pthread_t* threads = malloc(num_threads * sizeof(pthread_t));
+	 thread_args_t args = {g};
+ 
+	 for (int i = 0; i < num_threads; i++) {
+		 if (pthread_create(&threads[i], NULL, nodework, &args) != 0) {
+			 perror("Failed to create thread");
+			 free(threads);
+			 return -1;
+		 }
+	 }
+ 
+	 // Wait for all threads to finish
+	 for (int i = 0; i < num_threads; i++) {
+		 pthread_join(threads[i], NULL);
+	 }
+ 
+	 free(threads);
 	 return g->t->e;
  }
+ 
  
  static void free_graph(graph_t* g)
  {
@@ -540,7 +558,7 @@
  
 	 fclose(in);
  
-	 f = preflow(g);
+	 f = preflow(g, 1);
  
 	 printf("f = %d\n", f);
  
