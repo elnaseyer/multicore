@@ -33,7 +33,8 @@
  #include <stdio.h>
  #include <stdlib.h>
  #include <string.h>
- 
+ #include <pthread.h>
+
  #define PRINT		0	/* enable/disable prints. */
  
  /* the funny do-while next clearly performs one iteration of the loop.
@@ -76,6 +77,7 @@
 	 int		e;	/* excess flow.			*/
 	 list_t*		edge;	/* adjacency list.		*/
 	 node_t*		next;	/* with excess preflow.		*/
+	 pthread_mutex_t mut;  
  };
  
  struct edge_t {
@@ -93,6 +95,7 @@
 	 node_t*		s;	/* source.			*/
 	 node_t*		t;	/* sink.			*/
 	 node_t*		excess;	/* nodes with e > 0 except s,t.	*/
+	 pthread_mutex_t mut;
  };
  
  /* a remark about C arrays. the phrase above 'array of n nodes' is using
@@ -325,11 +328,15 @@
 		 v = &g->v[b];
 		 connect(u, v, c, g->e+i);
 	 }
- 
+	 pthread_mutex_init(&g->mut, NULL);
+
+	 for (i = 0; i < n; i++){
+		 pthread_mutex_init(&g->v[i].mut, NULL);
+	 }
+	
 	 return g;
  }
  
- // ISSUE
  static void enter_excess(graph_t* g, node_t* v)
  {
 	 /* put v at the front of the list of nodes
@@ -340,14 +347,14 @@
 	  * it first is simplest.
 	  *
 	  */
- 
+	 pthread_mutex_lock(&g->mut);
 	 if (v != g->t && v != g->s) {
 		 v->next = g->excess;
 		 g->excess = v;
 	 }
+	 pthread_mutex_unlock(&g->mut);
  }
  
- // ISSUE
  static node_t* leave_excess(graph_t* g)
  {
 	 node_t*		v;
@@ -356,23 +363,21 @@
 	  * and for simplicity we always take the first.
 	  *
 	  */
- 
+	 pthread_mutex_lock(&g->mut);
+
 	 v = g->excess;
- 
-	 if (v != NULL)
+	 if (v != NULL) {
 		 g->excess = v->next;
- 
+	  }
+	 pthread_mutex_unlock(&g->mut);
+
 	 return v;
  }
  
- // ISSUE
  static void push(graph_t* g, node_t* u, node_t* v, edge_t* e)
  {
 	 int		d;	/* remaining capacity of the edge. */
- 
-	 pr("push from %d to %d: ", id(g, u), id(g, v));
-	 pr("f = %d, c = %d, so ", e->f, e->c);
-	 
+
 	 if (u == e->u) {
 		 d = MIN(u->e, e->c - e->f);
 		 e->f += d;
@@ -381,11 +386,8 @@
 		 e->f -= d;
 	 }
  
-	 pr("pushing %d\n", d);
- 
-	 u->e -= d;
+	 u->e -= d; // up
 	 v->e += d;
- 
 	 /* the following are always true. */
  
 	 assert(d >= 0);
@@ -393,31 +395,25 @@
 	 assert(abs(e->f) <= e->c);
  
 	 if (u->e > 0) {
- 
 		 /* still some remaining so let u push more. */
- 
 		 enter_excess(g, u);
-	 }
- 
-	 if (v->e == d) {
- 
+	 } if (v->e == d) {
 		 /* since v has d excess now it had zero before and
-		  * can now push.
-		  *
-		  */
- 
+		  * can now push. */
 		 enter_excess(g, v);
 	 }
+
  }
  
- // ISSUE
  static void relabel(graph_t* g, node_t* u)
  {
+	 pthread_mutex_lock(&u->mut);
 	 u->h += 1;
- 
 	 pr("relabel %d now h = %d\n", id(g, u), u->h);
- 
+
+	 pthread_mutex_unlock(&u->mut);
 	 enter_excess(g, u);
+
  }
  
  static node_t* other(node_t* u, edge_t* e)
@@ -432,22 +428,16 @@
  #include <stdlib.h>
  #include <stdio.h>
  
- typedef struct {
-	 graph_t* g;
- } thread_args_t;
- 
  void* nodework(void* arg) {
-	 graph_t* g = ((thread_args_t*)arg)->g;
+	 struct graph_t *g = arg;
 	 node_t* u; 
 	 node_t* v;
 	 edge_t* e;
 	 list_t* p;
-	 int b;
+	 int b; 
  
 	 while ((u = leave_excess(g)) != NULL) {
-		 #if PRINT  
-		 printf("selected u = %d with h = %d and e = %d\n", id(g, u), u->h, u->e);
-		 #endif
+		 
 		 v = NULL;
 		 p = u->edge;
  
@@ -462,19 +452,35 @@
 				 v = e->u;
 				 b = -1;
 			 }
+			 if (u < v)
+			 {
+				 pthread_mutex_lock(&v->mut);
+				 pthread_mutex_lock(&u->mut);
+			 }
+			 else
+			 {
+				 pthread_mutex_lock(&u->mut);
+				 pthread_mutex_lock(&v->mut);
+			 }
  
 			 if (u->h > v->h && b * e->f < e->c)
 				 break;
 			 else
+			    pthread_mutex_unlock(&u->mut);
+			 	pthread_mutex_unlock(&v->mut);
 				 v = NULL;
+			
 		 }
  
-		 if (v != NULL)
-			 push(g, u, v, e);
-		 else
-			 relabel(g, u);
+		if (v != NULL) {
+			push(g, u, v, e);
+			pthread_mutex_unlock(&u->mut);
+			pthread_mutex_unlock(&v->mut);
+		} else {
+			relabel(g, u);
+		}
 	 }
- 
+    
 	 return NULL;
  }
  
@@ -495,23 +501,19 @@
 	 }
  
 	 // Start threads
-	 pthread_t* threads = malloc(num_threads * sizeof(pthread_t));
-	 thread_args_t args = {g};
+	 pthread_t thread[num_threads];
  
 	 for (int i = 0; i < num_threads; i++) {
-		 if (pthread_create(&threads[i], NULL, nodework, &args) != 0) {
-			 perror("Failed to create thread");
-			 free(threads);
-			 return -1;
+		 if (pthread_create(&thread[i], NULL, nodework, g) != 0) {
+			 error("Failed to create thread");
 		 }
 	 }
  
 	 // Wait for all threads to finish
 	 for (int i = 0; i < num_threads; i++) {
-		 pthread_join(threads[i], NULL);
+		 pthread_join(thread[i], NULL);
 	 }
  
-	 free(threads);
 	 return g->t->e;
  }
  
@@ -522,14 +524,17 @@
 	 list_t*		p;
 	 list_t*		q;
  
-	 for (i = 0; i < g->n; i += 1) {
+	 for (i = 0; i < g->n; i++) {
+
 		 p = g->v[i].edge;
 		 while (p != NULL) {
 			 q = p->next;
 			 free(p);
 			 p = q;
 		 }
+		 pthread_mutex_destroy(&g->v[i].mut);
 	 }
+	pthread_mutex_destroy(&g->mut);
 	 free(g->v);
 	 free(g->e);
 	 free(g);
@@ -558,7 +563,7 @@
  
 	 fclose(in);
  
-	 f = preflow(g, 1);
+	 f = preflow(g, 3);
  
 	 printf("f = %d\n", f);
  
