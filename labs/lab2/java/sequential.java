@@ -41,23 +41,47 @@ class Graph {
 
 	void relabel(Node u)
 	{
+		u.h ++;
+		enter_excess(u);
 	}
 
 	void push(Node u, Node v, Edge a)
 	{
+		int	d;
+
+		if (u == a.u) {
+			d = Math.min(u.e, a.c - a.f);
+			a.f += d;
+		} else {
+			d = Math.min(u.e, a.c + a.f);
+			a.f -= d;
+		}
+
+		u.e -= d;
+		v.e += d;
+
+		System.out.println("Pushing flow: " + d + " from " + u.i + " to " + v.i);
+
+		if (u.e > 0) 
+			enter_excess(u);
+		if ( v.e == d)
+			enter_excess(v);
 	}
+
 
 	int preflow(int s, int t)
 	{
 		ListIterator<Edge>	iter;
 		int			b;
-		Edge			a;
-		Node			u;
-		Node			v;
+		Edge		a;
+		Node		u;
+		Node		v;
 		
 		this.s = s;
 		this.t = t;
 		node[s].h = n;
+		System.out.println("Source: " + s);
+		System.out.println("Source height: " + node[s].h);
 
 		iter = node[s].adj.listIterator();
 		while (iter.hasNext()) {
@@ -69,15 +93,34 @@ class Graph {
 		}
 
 		while (excess != null) {
-			u = excess;
 			v = null;
 			a = null;
+			b = 0;
+
+			u = excess;
 			excess = u.next;
 
-			iter = u.adj.listIterator();
+			System.out.println("Processing node: " + u.i + " height: " + u.h + " excess: " + u.e);
+
+			iter = u.adj.listIterator(); // get ajdacent edges
 			while (iter.hasNext()) {
 				a = iter.next();
+				v = other(a, u);
+				System.out.println("Processing edge: " + a.u.i + " " + a.v.i + " flow: " + a.f + " capacity: " + a.c);
+
+				if (u == a.u) {
+					b = 1;
+				} else {
+					b = -1;
+				}
+
+				if (u.h > v.h && b * a.f < a.c) 
+					break;
+				else 
+					v = null;
+				
 			}
+
 
 			if (v != null)
 				push(u, v, a);
@@ -114,7 +157,6 @@ class Edge {
 		this.u = u;
 		this.v = v;
 		this.c = c;
-
 	}
 }
 
@@ -150,6 +192,7 @@ class Preflow {
 			node[u].adj.addLast(edge[i]);
 			node[v].adj.addLast(edge[i]);
 		}
+		s.close();
 
 		g = new Graph(node, edge);
 		f = g.preflow(0, n-1);
