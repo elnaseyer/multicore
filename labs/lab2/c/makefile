@@ -1,14 +1,12 @@
-CFLAGS += -fsanitize=thread -g
-LDFLAGS += -fsanitize=thread
-
-main:
-	gcc $(CFLAGS) -o preflow preflow.c -O3 -pthread $(LDFLAGS)
-#	./preflow < ../../data/railwayplanning/sample/1.in
-
-	time sh check-solution.sh ./preflow		// for all
+test:
+	gcc -o preflow preflow.c -O3 -pthread 
+	time sh check-solution.sh ./preflow	
 	@echo PASS all tests
 
-#	./preflow < ../../data/tiny/0.in		// for one
+check:
+	gcc -fsanitize=thread -o preflow preflow.c -O3 -pthread 
+	./preflow < ../../data/huge/001.in
+
 clean:
 	rm -f main *.o
 
