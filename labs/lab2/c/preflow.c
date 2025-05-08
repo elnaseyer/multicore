@@ -376,7 +376,7 @@
  
  static void push(graph_t* g, node_t* u, node_t* v, edge_t* e)
  {
-	 int		d;	/* remaining capacity of the edge. */
+	 int d;	/* remaining capacity of the edge. */
 
 	 if (u == e->u) {
 		 d = MIN(u->e, e->c - e->f);
@@ -388,8 +388,8 @@
  
 	 u->e -= d; // up
 	 v->e += d;
+	 
 	 /* the following are always true. */
- 
 	 assert(d >= 0);
 	 assert(u->e >= 0);
 	 assert(abs(e->f) <= e->c);
@@ -397,7 +397,9 @@
 	 if (u->e > 0) {
 		 /* still some remaining so let u push more. */
 		 enter_excess(g, u);
-	 } if (v->e == d) {
+	 } 
+	 
+	 if (v->e == d) {
 		 /* since v has d excess now it had zero before and
 		  * can now push. */
 		 enter_excess(g, v);
@@ -423,10 +425,7 @@
 	 else
 		 return e->u;
  }
-	 
- #include <pthread.h>
- #include <stdlib.h>
- #include <stdio.h>
+
  
  void* nodework(void* arg) {
 	 struct graph_t *g = arg;
@@ -435,9 +434,10 @@
 	 edge_t* e;
 	 list_t* p;
 	 int b; 
+	 int workload = 0;
  
 	 while ((u = leave_excess(g)) != NULL) {
-		 
+		 workload++;
 		 v = NULL;
 		 p = u->edge;
  
@@ -481,6 +481,7 @@
 		}
 	 }
     
+	 printf("Thread executed %d iterations\n", workload);
 	 return NULL;
  }
  
@@ -534,7 +535,7 @@
 		 }
 		 pthread_mutex_destroy(&g->v[i].mut);
 	 }
-	pthread_mutex_destroy(&g->mut);
+	 pthread_mutex_destroy(&g->mut);
 	 free(g->v);
 	 free(g->e);
 	 free(g);
@@ -563,7 +564,7 @@
  
 	 fclose(in);
  
-	 f = preflow(g, 3);
+	 f = preflow(g, 4);
  
 	 printf("f = %d\n", f);
  

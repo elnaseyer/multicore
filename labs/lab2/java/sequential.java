@@ -31,6 +31,15 @@ class Graph {
 		}
 	}
 
+	Node leave_excess(){
+		Node v;
+		v = excess;
+		if(v != null){
+			excess = v.next;
+		}
+		return v;
+	}
+
 	Node other(Edge a, Node u)
 	{
 		if (a.u == u)	
@@ -60,7 +69,7 @@ class Graph {
 		u.e -= d;
 		v.e += d;
 
-		System.out.println("Pushing flow: " + d + " from " + u.i + " to " + v.i);
+		//System.out.println("Pushing flow: " + d + " from " + u.i + " to " + v.i);
 
 		if (u.e > 0) 
 			enter_excess(u);
@@ -80,8 +89,8 @@ class Graph {
 		this.s = s;
 		this.t = t;
 		node[s].h = n;
-		System.out.println("Source: " + s);
-		System.out.println("Source height: " + node[s].h);
+		// System.out.println("Source: " + s);
+		// System.out.println("Source height: " + node[s].h);
 
 		iter = node[s].adj.listIterator();
 		while (iter.hasNext()) {
@@ -92,25 +101,24 @@ class Graph {
 			push(node[s], other(a, node[s]), a);
 		}
 
-		while (excess != null) {
+		while ((u = leave_excess()) != null) {
 			v = null;
 			a = null;
 			b = 0;
 
-			u = excess;
-			excess = u.next;
 
 			System.out.println("Processing node: " + u.i + " height: " + u.h + " excess: " + u.e);
 
 			iter = u.adj.listIterator(); // get ajdacent edges
 			while (iter.hasNext()) {
 				a = iter.next();
-				v = other(a, u);
 				System.out.println("Processing edge: " + a.u.i + " " + a.v.i + " flow: " + a.f + " capacity: " + a.c);
 
 				if (u == a.u) {
+					v = a.v;
 					b = 1;
 				} else {
+					v = a.u;
 					b = -1;
 				}
 
