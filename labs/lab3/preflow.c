@@ -38,7 +38,7 @@
  #include <stdbool.h>
  #include "pthread_barrier.h"
 
- #define PRINT		1	/* enable/disable prints. */
+ #define PRINT		0	/* enable/disable prints. */
  
  /* the funny do-while next clearly performs one iteration of the loop.
   * if you are really curious about why there is a loop, please check
@@ -83,7 +83,6 @@
 	 int		e;	/* excess flow.			*/
 	 list_t*		edge;	/* adjacency list.		*/
 	 node_t*		next;	/* with excess preflow.		*/
-	 pthread_mutex_t mut;  
  };
  
  struct edge_t {
@@ -117,9 +116,9 @@
  
  struct threadNode_t {
 	graph_t* g;
-	node_t* nodes[500];
+	node_t* nodes[1000];
 	int numNodes;
-	op_t operations[500];
+	op_t operations[1000];
 	int numOperations;
 };
 
@@ -344,6 +343,7 @@
 	 g->s = &g->v[0];
 	 g->t = &g->v[n-1];
 	 g->isFinished = false;
+	 g->excess = NULL;
  
 	 for (i = 0; i < m; i += 1) {
 		 a = next_int();
@@ -483,11 +483,14 @@
  
 	 while (args->g->isFinished == false) {
 		pr("PHASE one\n");
+		pr("Number nodes %d\n", args->numNodes);
 		 // PHASE ONE
 		for (int i = 0; i < args->numNodes; i++) {
 			u = args->nodes[i];
 			counter++;
-			//pr("%d\n", i);
+			v = NULL;
+       		p = u->edge;
+			
 			while (p != NULL) {
 				e = p->edge;
 				p = p->next;
@@ -547,6 +550,10 @@
 	 s = g->s;
 	 s->h = g->n;
 	 p = s->edge;
+
+	 int i;
+	 node_t* u;
+	 int index = 0;
  
 	 while (p != NULL) {
 		 e = p->edge;
@@ -555,29 +562,32 @@
 		 initial_push(g, s, other(s, e), e);
 	 }
  
-	 // Start threads
+	 // Initialize thread structs
 	 pthread_t thread[num_threads];
- 	 threadNode_t threadNodes[num_threads];
+ 	 threadNode_t threads[num_threads];
 
-	 for(int i = 0; i < num_threads; i  += 1){
-		threadNodes[i].numNodes = 0;
-		threadNodes[i].g = g;
-		threadNodes[i].numOperations = 0;
+	 for(int i = 0; i < num_threads; i++){
+		threads[i].numNodes = 0;
+		threads[i].g = g;
+		threads[i].numOperations = 0;
 	}
+	
 
-	int index = 0;
-	node_t* u;
 	//  Divide the nodes among the threads
 	while((u = leave_excess(g)) != NULL){
-		threadNode_t* threadPointer = &threadNodes[index];
+		threadNode_t* threadPointer = &threads[index];
 		threadPointer->nodes[threadPointer->numNodes] = u;
 		threadPointer->numNodes ++;
+		pr("Thread %d now has %d nodes\n", index, threadPointer->numNodes);
+
 		index = (index + 1) % num_threads;
 		pr("%d\n", threadPointer->numNodes);
 	}
+	index = 0;
 
+	// Create threads
 	 for (int i = 0; i < num_threads; i++) {
-		 if (pthread_create(&thread[i], NULL, nodework, &threadNodes[i]) != 0) {
+		 if (pthread_create(&thread[i], NULL, nodework, &threads[i]) != 0) {
 			 error("Failed to create thread");
 		 }
 	 }
@@ -593,42 +603,63 @@
 	 while (1) {
 		pr("PHASE two\n");
 		// PHASE TWO
-		for(int i = 0; i < num_threads; i += 1){
-			op_t* operations = threadNodes[i].operations;
-			int numOperations = threadNodes[i].numOperations;
-			for(int k = 0; k < numOperations; k += 1) {
-				op_t* op = &operations[k];
+		for(int i = 0; i < num_threads; i++){
+			op_t* operations = threads[i].operations;
+			int numOperations = threads[i].numOperations;
+			for(int j = 0; j < numOperations; j++) {
+				op_t* op = &operations[j];
+				pr("op %d\n", op->push);
 				if(op->push){
 					push(g, op->node, op->other, op->edge, op->flow);
 				} else {
 					relabel(g, op->node);
 				}
 			}
-			threadNodes[i].numOperations = 0;
+			threads[i].numOperations = 0;
 		}
-
 		if (g->excess == NULL) {
 			// EXIT
 			g->isFinished = true;
 			break;
-		} else {
-			// Restart 
-			pthread_barrier_wait(&g->phase_two); //redundant?
-
-			// PHASE ONE RUNNING
-			pthread_barrier_wait(&g->phase_one);
+		} 
+		// Restart and redistribute nodes
+		for(int i = 0; i < num_threads; i  += 1){
+			threadNode_t* threadPointer = &threads[i];
+			threadPointer->numNodes = 0;
+			threadPointer->numOperations = 0;
 		}
 
+		while((u = leave_excess(g)) != NULL){
+			threadNode_t* threadPointer = &threads[index];
+			threadPointer->nodes[threadPointer->numNodes] = u;
+			threadPointer->numNodes++;
+			index = (index + 1) % num_threads;
+		}
+		index = 0;
+
+		pthread_barrier_wait(&g->phase_two); //redundant?
+
+		// PHASE ONE RUNNING
+		pthread_barrier_wait(&g->phase_one);
+		
 
 	 }
+	g->isFinished = true;
+	pthread_barrier_wait(&g->phase_two);
+	pr("exiting main thread while.....\n");
+	
 
-	 return g->t->e;
+    for (i = 0; i < num_threads; i++)
+        if (pthread_join(thread[i], NULL) != 0)
+            error("pthread_join failed");
+
+	return g->t->e;
  }
  
  
  static void free_graph(graph_t* g)
  {
-	 int		i;
+	 int			i;
 	 list_t*		p;
 	 list_t*		q;
  
@@ -653,7 +684,7 @@
 	 int		f;	/* output from preflow.		*/
 	 int		n;	/* number of nodes.		*/
 	 int		m;	/* number of edges.		*/
-	 int		t = 2;	/* number of threads.		*/
+	 int		t = 1;	/* number of threads.		*/
 
 	 progname = argv[0];	/* name is a string in argv[0]. */
  
