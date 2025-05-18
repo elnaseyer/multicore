@@ -120,6 +120,12 @@
 	int numNodes;
 	op_t operations[1000];
 	int numOperations;
+
+	// Values for performance testing
+	int load;
+	double time;
+	double sync_time;
+
 };
 
  /* a remark about C arrays. the phrase above 'array of n nodes' is using
@@ -478,16 +484,21 @@
 	 edge_t* e;
 	 list_t* p;
 	 int b; 
-	 int counter = 0;
+	 args->time = 0;
+	 args->load = 0;
 	 op_t* operations = args->operations;
- 
+ 	
+
 	 while (args->g->isFinished == false) {
+		struct timespec start, end;
+		clock_gettime(CLOCK_MONOTONIC, &start);
+
 		pr("PHASE one\n");
 		pr("Number nodes %d\n", args->numNodes);
 		 // PHASE ONE
 		for (int i = 0; i < args->numNodes; i++) {
 			u = args->nodes[i];
-			counter++;
+			args->load++;
 			v = NULL;
        		p = u->edge;
 			
@@ -524,21 +535,29 @@
 					op->flow = d;
 					op->push = true;
 					op->edge = e;
-					printf("push");
 				} else {
 					op->node = u;
 					op->push = false;
 				}
 				
 		}
-
+		clock_gettime(CLOCK_MONOTONIC, &end);
+    	args->time += (end.tv_sec - start.tv_sec) + 
+                  (end.tv_nsec - start.tv_nsec) / 1e9;
+		struct timespec sync_start, sync_end;
+		clock_gettime(CLOCK_MONOTONIC, &sync_start);
 		pthread_barrier_wait(&args->g->phase_one);
+		clock_gettime(CLOCK_MONOTONIC, &sync_end);
+
+		args->sync_time += (sync_end.tv_sec - sync_start.tv_sec) +
+						(sync_end.tv_nsec - sync_start.tv_nsec) / 1e9;
 		// PHASE TWO
 		pthread_barrier_wait(&args->g->phase_two);
 
 	 }
-    
-	 printf("Thread executed %d iterations\n", counter);
+
+	 double fraction = args->sync_time / args->time;
+	 printf("Thread executed %d iterations and took %f seconds and waited for %f seconds (%.2f%%)\n", args->load, args->time, args->sync_time, fraction * 100);
 	 return NULL;
  }
  
@@ -578,10 +597,7 @@
 		threadNode_t* threadPointer = &threads[index];
 		threadPointer->nodes[threadPointer->numNodes] = u;
 		threadPointer->numNodes ++;
-		pr("Thread %d now has %d nodes\n", index, threadPointer->numNodes);
-
 		index = (index + 1) % num_threads;
-		pr("%d\n", threadPointer->numNodes);
 	}
 	index = 0;
 
@@ -684,7 +700,7 @@
 	 int		f;	/* output from preflow.		*/
 	 int		n;	/* number of nodes.		*/
 	 int		m;	/* number of edges.		*/
-	 int		t = 1;	/* number of threads.		*/
+	 int		t = 4;	/* number of threads.		*/
 
 	 progname = argv[0];	/* name is a string in argv[0]. */
  
