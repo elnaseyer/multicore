@@ -86,8 +86,8 @@
 	 list_t*		edge;	/* adjacency list.		*/
 	 node_t*		next;	/* with excess preflow.		*/
 
-	 atomic_int		incomingFlow; /* incoming flow */
-	 atomic_bool	relabel;
+	 atomic_int		updatedFlow; /* incoming flow */
+	 bool	relabel;
  };
  
  struct edge_t {
@@ -95,6 +95,7 @@
 	 node_t*		v;	/* the other. 			*/
 	 int		f;	/* flow > 0 if from u to v.	*/
 	 int		c;	/* capacity.			*/
+
  };
  
  struct graph_t {
@@ -115,7 +116,6 @@
 	graph_t* g;
 	node_t* nodes[1000];
 	int numNodes;
-	int numOperations;
 };
 
  /* a remark about C arrays. the phrase above 'array of n nodes' is using
@@ -347,6 +347,8 @@
 		 c = next_int();
 		 u = &g->v[a];
 		 v = &g->v[b];
+		 u->updatedFlow = 0;
+         v->updatedFlow = 0;
 		 connect(u, v, c, g->e+i);
 	 }
 
@@ -369,6 +371,7 @@
 	 if (v != g->t && v != g->s) {
 		 v->next = g->excess;
 		 g->excess = v;
+		 g->excess->updatedFlow = g->excess->e;
 	 }
  }
  
@@ -404,35 +407,9 @@
 	 u->e -= d; // up
 	 v->e += d;
 	 /* the following are always true. */
- 
-	 assert(d >= 0);
-	 assert(u->e >= 0);
-	 assert(abs(e->f) <= e->c);
- 
-	 if (u->e > 0) {
-		 /* still some remaining so let u push more. */
-		 enter_excess(g, u);
-	 } if (v->e == d) {
-		 /* since v has d excess now it had zero before and
-		  * can now push. */
-		 enter_excess(g, v);
-	 }
+	 u->updatedFlow -= d; // edge cases for sink and source since they dont get updated by other methods
+     v->updatedFlow += d;
 
- }
- static void push(graph_t* g, node_t* u, node_t* v, edge_t* e, int f)
- {
-	 int d = f;	
-
-	 if (u == e->u) {
-		 e->f += d;
-	 } else {
-		 e->f -= d;
-	 }
- 
-	 u->e -= d; // up
-	 v->e += d;
-	 /* the following are always true. */
- 
 	 assert(d >= 0);
 	 assert(u->e >= 0);
 	 assert(abs(e->f) <= e->c);
@@ -450,11 +427,13 @@
  
  static void relabel(graph_t* g, node_t* u)
  {
-	 u->h += 1;
+	u->h++;
 	// pr("relabel %d now h = %d\n", id(g, u), u->h);
+	u->relabel = false;
+	if (u->e > 0)       // only enter excess if node actually has excess
+        enter_excess(g, u);
 
-	 enter_excess(g, u);
-
+	
  }
  
  static node_t* other(node_t* u, edge_t* e)
@@ -469,16 +448,18 @@
  
  void* nodework(void* arg) {
 	 struct threadNode_t* args = arg;
+	 graph_t *g = args->g;
+	 
 	 node_t* u; 
 	 node_t* v;
 	 edge_t* e;
 	 list_t* p;
+
 	 int b; 
 	 int counter = 0;
  
-	 while (args->g->isFinished == false) {
-		pr("PHASE one\n");
-		pr("Number nodes %d\n", args->numNodes);
+	 while (!(g->isFinished)) {
+
 		 // PHASE ONE
 		for (int i = 0; i < args->numNodes; i++) {
 			u = args->nodes[i];
@@ -503,8 +484,7 @@
 				else
 					v = NULL;
 				}
-
-				args->numOperations++;
+				
 				int d;
 
 				if (v != NULL) {
@@ -513,9 +493,10 @@
 					} else {
 						d = MIN(u->e, e->c + e->f);
 					}
-					atomic_fetch_add(&v->incomingFlow, d);
-					atomic_fetch_sub(&u->incomingFlow, d);
+					atomic_fetch_add_explicit(&v->updatedFlow, d, memory_order_relaxed);
+					atomic_fetch_sub_explicit(&u->updatedFlow, d, memory_order_relaxed);
 
+                	e->f += b * d;
 					printf("push");
 				} else {
 					u->relabel = true;
@@ -524,7 +505,6 @@
 		}
 
 		pthread_barrier_wait(&args->g->phase_one);
-		// PHASE TWO
 		pthread_barrier_wait(&args->g->phase_two);
 
 	 }
@@ -534,6 +514,8 @@
  }
  
  int preflow(graph_t* g, int num_threads) {
+	 int i;
+	 node_t* u;
 	 node_t* s;
 	 edge_t* e;
 	 list_t* p;
@@ -541,10 +523,6 @@
 	 s = g->s;
 	 s->h = g->n;
 	 p = s->edge;
-
-	 int i;
-	 node_t* u;
-	 int index = 0;
  
 	 while (p != NULL) {
 		 e = p->edge;
@@ -557,14 +535,13 @@
 	 pthread_t thread[num_threads];
  	 threadNode_t threads[num_threads];
 
-	 for(int i = 0; i < num_threads; i++){
+	 for(i = 0; i < num_threads; i += 1){
 		threads[i].numNodes = 0;
 		threads[i].g = g;
-		threads[i].numOperations = 0;
 	}
 	
-
 	//  Divide the nodes among the threads
+	int index = 0;
 	while((u = leave_excess(g)) != NULL){
 		threadNode_t* threadPointer = &threads[index];
 		threadPointer->nodes[threadPointer->numNodes] = u;
@@ -574,7 +551,7 @@
 	index = 0;
 
 	// Create threads
-	 for (int i = 0; i < num_threads; i++) {
+	 for (i = 0; i < num_threads; i++) {
 		 if (pthread_create(&thread[i], NULL, nodework, &threads[i]) != 0) {
 			 error("Failed to create thread");
 		 }
@@ -583,33 +560,31 @@
 	 pthread_barrier_wait(&g->phase_one);
 
 	 while (1) {
-		pr("PHASE two\n");
 		// PHASE TWO
-		for(int i = 0; i < g->n; i++){
+		for(i = 0; i < g->n; i++){
 			int *node_e = &g->v[i].e;
-            atomic_int *node_newFlow = &g->v[i].incomingFlow;
+            atomic_int *node_updatedFlow = &g->v[i].updatedFlow;
 
-            if (*node_newFlow != *node_e){
-                *node_e = *node_newFlow;
+            if (*node_updatedFlow != *node_e){
+                *node_e = *node_updatedFlow;
                 if (*node_e > 0)
                     enter_excess(g, &g->v[i]);
-            }
-            else if (g->v[i].relabel)
-            {
-                if (i != 0 && i != g->n - 1) // dont relable if source or sink
+            } else if (g->v[i].relabel) {
+                if (i != 0 && i != g->n - 1)
                     relabel(g, &g->v[i]);
             }
 		}
+		
+		// Exit if no excess nodes
 		if (g->excess == NULL) {
-			// EXIT
 			g->isFinished = true;
 			break;
 		} 
+
 		// Restart and redistribute nodes
-		for(int i = 0; i < num_threads; i  += 1){
+		for(i = 0; i < num_threads; i ++){
 			threadNode_t* threadPointer = &threads[i];
 			threadPointer->numNodes = 0;
-			threadPointer->numOperations = 0;
 		}
 
 		while((u = leave_excess(g)) != NULL){
@@ -620,14 +595,11 @@
 		}
 		index = 0;
 
-		pthread_barrier_wait(&g->phase_two); //redundant?
-
-		// PHASE ONE RUNNING
+		pthread_barrier_wait(&g->phase_two); 
 		pthread_barrier_wait(&g->phase_one);
 		
-
-	 }
-	pthread_barrier_wait(&g->phase_two);	
+	}
+	pthread_barrier_wait(&g->phase_two);
 
     for (i = 0; i < num_threads; i++)
         if (pthread_join(thread[i], NULL) != 0)
@@ -643,7 +615,7 @@
 	 list_t*		p;
 	 list_t*		q;
  
-	 for (i = 0; i < g->n; i++) {
+	 for (i = 0; i < g->n; i += 1) {
 
 		 p = g->v[i].edge;
 		 while (p != NULL) {
@@ -652,6 +624,8 @@
 			 p = q;
 		 }
 	 }
+	 pthread_barrier_destroy(&g->phase_one);
+     pthread_barrier_destroy(&g->phase_two);
 	 free(g->v);
 	 free(g->e);
 	 free(g);
@@ -664,7 +638,7 @@
 	 int		f;	/* output from preflow.		*/
 	 int		n;	/* number of nodes.		*/
 	 int		m;	/* number of edges.		*/
-	 int		t = 1;	/* number of threads.		*/
+	 int		t = 4;	/* number of threads.		*/
 
 	 progname = argv[0];	/* name is a string in argv[0]. */
  
